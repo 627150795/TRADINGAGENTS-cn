@@ -187,6 +187,7 @@ def route_to_vendor(method: str, *args, **kwargs):
 
     last_no_data: NoMarketDataError | None = None
     first_error: Exception | None = None
+    vendor_errors: list[str] = []
     for vendor in vendor_chain:
         vendor_impl = VENDOR_METHODS[method][vendor]
         impl_func = vendor_impl[0] if isinstance(vendor_impl, list) else vendor_impl
@@ -195,13 +196,16 @@ def route_to_vendor(method: str, *args, **kwargs):
             return impl_func(*args, **kwargs)
         except VendorRateLimitError:
             logger.warning("Vendor %r rate-limited for %s; trying next vendor.", vendor, method)
+            vendor_errors.append(f"{vendor}: rate limited")
             continue
         except VendorNotConfiguredError as e:
             logger.warning("Vendor %r not configured for %s; trying next vendor.", vendor, method)
+            vendor_errors.append(f"{vendor}: not configured ({e})")
             if first_error is None:
                 first_error = e  # Surface it if no other vendor can serve the call.
             continue
         except NoMarketDataError as e:
+            vendor_errors.append(f"{vendor}: no market data ({e})")
             last_no_data = e  # No data here; another configured vendor may have it
             continue
         except Exception as e:
@@ -209,6 +213,7 @@ def route_to_vendor(method: str, *args, **kwargs):
             # serve it, but never swallow silently: a broken primary must be
             # visible in the logs (#989), not hidden behind a fallback's verdict.
             logger.warning("Vendor %r failed for %s: %s", vendor, method, e)
+            vendor_errors.append(f"{vendor}: {type(e).__name__}: {e}")
             if first_error is None:
                 first_error = e
             continue
@@ -242,6 +247,12 @@ def route_to_vendor(method: str, *args, **kwargs):
     # No vendor returned data and none reported clean "no data" — surface the
     # first real error (e.g. the primary vendor's network failure).
     if first_error is not None:
-        raise first_error
+        error_summary = "; ".join(vendor_errors) if vendor_errors else str(first_error)
+        return (
+            f"DATA_VENDOR_UNAVAILABLE: No configured vendor could return data "
+            f"for '{method}'. Errors: {error_summary}. Do not fabricate missing "
+            f"values; state that this data section was skipped because the data "
+            f"vendor failed."
+        )
 
     raise RuntimeError(f"No available vendor for '{method}'")

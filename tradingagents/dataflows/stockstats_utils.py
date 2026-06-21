@@ -161,24 +161,42 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
         cached = pd.read_csv(data_file, on_bad_lines="skip", encoding="utf-8")
         if not cached.empty and "Close" in cached.columns:
             data = cached
+    else:
+        cached = _load_latest_symbol_cache(config["data_cache_dir"], safe_symbol)
+        if cached is not None:
+            data = cached
 
     if data is None:
-        downloaded = yf_retry(lambda: yf.download(
-            canonical,
-            start=start_str,
-            end=end_str,
-            multi_level_index=False,
-            progress=False,
-            auto_adjust=True,
-        ))
+        try:
+            downloaded = yf_retry(lambda: yf.download(
+                canonical,
+                start=start_str,
+                end=end_str,
+                multi_level_index=False,
+                progress=False,
+                auto_adjust=True,
+            ))
+        except YFRateLimitError:
+            cached = _load_latest_symbol_cache(config["data_cache_dir"], safe_symbol)
+            if cached is None:
+                raise NoMarketDataError(
+                    symbol,
+                    canonical,
+                    "Yahoo Finance rate limited the request and no cached OHLCV data was available",
+                )
+            downloaded = cached
         downloaded = _ensure_date_column(downloaded.reset_index())
         # Only cache real data — never persist an empty frame.
         if downloaded.empty or "Close" not in downloaded.columns:
-            raise NoMarketDataError(
-                symbol, canonical, "Yahoo Finance returned no rows"
-            )
-        downloaded.to_csv(data_file, index=False, encoding="utf-8")
-        data = downloaded
+            cached = _load_latest_symbol_cache(config["data_cache_dir"], safe_symbol)
+            if cached is None:
+                raise NoMarketDataError(
+                    symbol, canonical, "Yahoo Finance returned no rows"
+                )
+            data = cached
+        else:
+            downloaded.to_csv(data_file, index=False, encoding="utf-8")
+            data = downloaded
 
     data = _clean_dataframe(data)
 
@@ -190,6 +208,26 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
     _assert_ohlcv_not_stale(data, curr_date, symbol, canonical)
 
     return data
+
+
+def _load_latest_symbol_cache(cache_dir: str, safe_symbol: str) -> pd.DataFrame | None:
+    """Load the newest cached OHLCV CSV for a symbol when live Yahoo is unavailable."""
+    if not os.path.isdir(cache_dir):
+        return None
+    paths = sorted(
+        (
+            os.path.join(cache_dir, name)
+            for name in os.listdir(cache_dir)
+            if name.startswith(f"{safe_symbol}-YFin-data-") and name.endswith(".csv")
+        ),
+        key=lambda path: os.path.getmtime(path),
+        reverse=True,
+    )
+    for path in paths:
+        cached = pd.read_csv(path, on_bad_lines="skip", encoding="utf-8")
+        if not cached.empty and "Close" in cached.columns:
+            return cached
+    return None
 
 
 def filter_financials_by_date(data: pd.DataFrame, curr_date: str) -> pd.DataFrame:

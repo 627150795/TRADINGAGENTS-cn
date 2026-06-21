@@ -1,4 +1,5 @@
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated
 
 import pandas as pd
@@ -12,6 +13,8 @@ from .stockstats_utils import (
     load_ohlcv,
     yf_retry,
 )
+from .config import get_config
+from .utils import safe_ticker_component
 from .symbol_utils import NoMarketDataError, normalize_symbol
 
 
@@ -32,7 +35,16 @@ def get_YFin_data_online(
     # end_date row (and the current day when end_date is today). Request one day
     # past end_date so the requested range is actually inclusive (#986/#987).
     end_inclusive = (end_dt + relativedelta(days=1)).strftime("%Y-%m-%d")
-    data = yf_retry(lambda: ticker.history(start=start_date, end=end_inclusive))
+    try:
+        data = yf_retry(lambda: ticker.history(start=start_date, end=end_inclusive))
+    except Exception as exc:
+        data = _load_cached_yfin_data(canonical, start_date, end_date)
+        if data is None:
+            raise NoMarketDataError(
+                symbol,
+                canonical,
+                f"Yahoo Finance failed ({type(exc).__name__}: {exc}) and no cached OHLCV data was available",
+            )
 
     # Empty result means the symbol is unknown/delisted. Raise a typed error
     # instead of returning prose: the routing layer turns it into a single
@@ -66,8 +78,43 @@ def get_YFin_data_online(
     header = f"# Stock data for {label} from {start_date} to {end_date}\n"
     header += f"# Total records: {len(data)}\n"
     header += f"# Data retrieved on: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+    cache_warning = data.attrs.get("tradingagents_cache_warning")
+    if cache_warning:
+        header += f"# Warning: {cache_warning}\n\n"
 
     return header + csv_string
+
+
+def _load_cached_yfin_data(canonical: str, start_date: str, end_date: str) -> pd.DataFrame | None:
+    """Return cached Yahoo OHLCV data when live Yahoo is rate-limited."""
+    cache_dir = get_config()["data_cache_dir"]
+    safe_symbol = safe_ticker_component(canonical)
+    pattern = f"{safe_symbol}-YFin-data-*.csv"
+    paths = sorted(Path(cache_dir).glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not paths:
+        return None
+    cache_path = paths[0]
+    data = pd.read_csv(cache_path, on_bad_lines="skip", encoding="utf-8")
+    if data.empty or "Close" not in data.columns:
+        return None
+    date_col = "Date" if "Date" in data.columns else data.columns[0]
+    data[date_col] = pd.to_datetime(data[date_col], errors="coerce")
+    data = data.dropna(subset=[date_col])
+    start = pd.to_datetime(start_date)
+    end = pd.to_datetime(end_date)
+    data = data[(data[date_col] >= start) & (data[date_col] <= end)]
+    if data.empty:
+        return None
+    data = data.rename(columns={date_col: "Date"})
+    data = data.set_index("Date")
+    min_date = data.index.min().date()
+    max_date = data.index.max().date()
+    data.attrs["tradingagents_cache_warning"] = (
+        f"Yahoo live request failed; using cached partial data from {cache_path.name} "
+        f"covering {min_date} to {max_date}. Treat this section as incomplete if "
+        f"the requested period extends beyond those dates."
+    )
+    return data
 
 def get_stock_stats_indicators_window(
     symbol: Annotated[str, "ticker symbol of the company"],
