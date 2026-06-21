@@ -43,7 +43,10 @@ _FOREX_CURRENCIES = frozenset(
 
 # Crypto bases that brokers quote against USD without a separator.
 _CRYPTO_BASES = frozenset(
-    {"BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "LTC", "BCH", "DOT", "AVAX", "LINK"}
+    {
+        "BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "LTC", "BCH", "DOT",
+        "AVAX", "LINK", "WLD",
+    }
 )
 
 # Explicit aliases for instruments whose broker symbol does not map to a
@@ -86,6 +89,8 @@ def _normalize_crypto(s: str) -> str | None:
     Accepts dashed or undashed forms: ``BTCUSD``, ``BTCUSDT``, ``BTC-USDT``,
     ``BTC-USDC`` all resolve to ``BTC-USD``. Returns None otherwise.
     """
+    if s in _CRYPTO_BASES:
+        return f"{s}-USD"
     compact = s.replace("-", "")
     for quote in _CRYPTO_QUOTES:
         if compact.endswith(quote):

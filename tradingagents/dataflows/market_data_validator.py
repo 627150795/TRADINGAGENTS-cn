@@ -15,6 +15,7 @@ from collections.abc import Iterable
 import pandas as pd
 from stockstats import wrap
 
+from tradingagents.dataflows.symbol_utils import NoMarketDataError, normalize_symbol
 from tradingagents.dataflows.stockstats_utils import load_ohlcv
 
 # A fixed, common indicator set so the snapshot is the same shape every run.
@@ -69,7 +70,19 @@ def build_verified_market_snapshot(
     # `df` keeps the original capitalized OHLCV columns (Open/High/Low/Close/
     # Volume); stockstats `wrap()` lowercases columns and adds indicator
     # columns, so read raw prices from `df` and indicators from `stock_df`.
-    df = _verified_rows(symbol, curr_date)
+    try:
+        df = _verified_rows(symbol, curr_date)
+    except (NoMarketDataError, ValueError) as exc:
+        canonical = normalize_symbol(symbol)
+        resolved = "" if canonical == symbol.upper() else f" (resolved to {canonical})"
+        return (
+            f"VERIFIED_MARKET_SNAPSHOT_UNAVAILABLE: No verified OHLCV snapshot "
+            f"could be built for {symbol.upper()}{resolved} on {curr_date}. "
+            f"Reason: {exc}. Continue the analysis using other available tool "
+            f"outputs, but do not fabricate exact OHLCV, price-level, indicator, "
+            f"support/resistance, or historical-validation claims from this "
+            f"missing snapshot."
+        )
     stock_df = wrap(df.copy())
 
     selected = tuple(indicators or DEFAULT_SNAPSHOT_INDICATORS)
