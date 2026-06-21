@@ -25,6 +25,7 @@ from tradingagents.llm_clients import create_llm_client
 
 
 ROOT = Path(__file__).resolve().parent
+REPORT_OUTPUT_ROOT = Path(os.getenv("TRADINGAGENTS_RESULTS_DIR", r"D:\Codex\TradingAgents"))
 DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4-Flash"
 DEFAULT_BASE_URL = "https://api.siliconflow.cn/v1"
 
@@ -348,7 +349,7 @@ def write_report(
 ) -> Path:
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     safe = ticker.replace("/", "_").replace("\\", "_")
-    out_dir = ROOT / "reports" / "resilient" / f"{safe}-{stamp}"
+    out_dir = REPORT_OUTPUT_ROOT / "resilient" / f"{safe}-{stamp}"
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path = out_dir / "complete_report.md"
     report_path.write_text(report, encoding="utf-8")
@@ -360,7 +361,7 @@ def write_report(
         json.dumps(errors, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    latest_dir = ROOT / "reports" / "resilient_latest"
+    latest_dir = REPORT_OUTPUT_ROOT / "resilient_latest"
     latest_dir.mkdir(parents=True, exist_ok=True)
     (latest_dir / "last_report_path.txt").write_text(str(report_path), encoding="utf-8")
     (latest_dir / "complete_report.md").write_text(report, encoding="utf-8")
